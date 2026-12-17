@@ -40,7 +40,7 @@ def collect(ws, account, start, end):
         costs = sum(f['commission']+f['fees'] for f in trade['fills'])
         expected = gross-broker_commission+broker_swap
         matched = abs(calc-gross)<.015 and abs(calc-costs-expected)<.015
-        yield trade, last, gross, broker_commission, broker_swap, calc-costs, matched
+        yield position, trade, last, gross, broker_commission, broker_swap, calc-costs, matched
 
 
 def main():
@@ -63,7 +63,7 @@ def main():
             request(ws,2102,dict(ctidTraderAccountId=account,**token))
             print('Account ending',suffix)
             count=0
-            for trade,last,gross,commission,swap,net,match in collect(ws,account,int(start.timestamp()*1000),end):
+            for position,trade,last,gross,commission,swap,net,match in collect(ws,account,int(start.timestamp()*1000),end):
                 count+=1
                 print('  ',dt.datetime.fromtimestamp(last/1000,dt.timezone.utc).isoformat(),trade['symbol'],
                       [(f['side'],f['quantity'],f['price']) for f in trade['fills']])
