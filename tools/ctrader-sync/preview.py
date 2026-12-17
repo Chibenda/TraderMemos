@@ -30,19 +30,26 @@ def read(ws, account, kind, **payload):
 
 
 def closed_deals(ws, account, start, end):
-    while start <= end:
-        right = min(end, start + 86400000 - 1)
+    seen = set()
+    while start < end:
+        right = min(end, start + 86400000)
         while True:
-            page = read(ws, account, 2133, fromTimestamp=start, toTimestamp=right, maxRows=500)
+            try:
+                page = read(ws, account, 2133, fromTimestamp=start, toTimestamp=right, maxRows=500)
+            except RuntimeError:
+                print("Rejected UTC window:", dt.datetime.fromtimestamp(start/1000, dt.timezone.utc).isoformat(),
+                      "to", dt.datetime.fromtimestamp(right/1000, dt.timezone.utc).isoformat())
+                raise
             if not page.get('hasMore', False):
                 break
-            if right == start:
+            if right - start <= 1:
                 raise RuntimeError('History exceeds page limit')
             right = (start + right)//2
         for d in page.get('deal', []):
-            if 'closePositionDetail' in d:
+            if 'closePositionDetail' in d and int(d['dealId']) not in seen:
+                seen.add(int(d['dealId']))
                 yield d
-        start = right + 1
+        start = right
 
 
 def render(d, names, contract, fallback):
@@ -74,7 +81,7 @@ def main():
         if info.get('permissionScope') not in (0, 'SCOPE_VIEW'):
             raise RuntimeError('View-only permissions required')
         now = dt.datetime.now(dt.timezone.utc)
-        end = int(now.timestamp()*1000)
+        end = int(now.timestamp()*1000) - 60000
         start = end - 7*86400000
         print('Preview range: last seven days (UTC); no journal writes')
         for suffix, account in select(info['ctidTraderAccount'], suffixes):
