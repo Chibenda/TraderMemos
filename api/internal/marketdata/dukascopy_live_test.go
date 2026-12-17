@@ -10,11 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// This is a temporary development-branch acceptance gate. It requires access
-// to the real external archive and must not be permanently enabled in normal
-// CI (provider outages should not break unrelated changes).
+// Opt-in live integration test. Provider outages should not break unrelated
+// CI changes. Enable explicitly from the intended deployment network.
 func TestDukascopyLiveArchive(t *testing.T) {
-	if os.Getenv("GITHUB_ACTIONS") != "true" && os.Getenv("TM_DUKASCOPY_LIVE_TEST") != "1" {
+	if os.Getenv("TM_DUKASCOPY_LIVE_TEST") != "1" {
 		t.Skip("set TM_DUKASCOPY_LIVE_TEST=1 to exercise the external archive")
 	}
 	for _, window := range []string{
