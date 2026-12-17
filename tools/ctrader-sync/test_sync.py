@@ -28,6 +28,24 @@ class Tests(unittest.TestCase):
         self.assertEqual((a['quantity'], a['multiplier'], b['fees'], b['commission']),
                          (.02, 100, .05, .10))
 
+    def test_dynamic_usd_contracts(self):
+        for symbol, size in [('AUDUSD', 10000000), ('NZDUSD', 10000000),
+                             ('NAS100', 100), ('US30', 1000), ('WTI', 100000)]:
+            trade = sync.convert([deal(1, 1), deal(2, 2)], symbol, size, 7, 'USD')
+            self.assertEqual(trade['symbol'], symbol)
+            self.assertEqual(trade['fills'][0]['quantity'], 200 / size)
+            self.assertEqual(trade['fills'][0]['multiplier'], size / 100)
+
+    def test_cross_currency_and_missing_metadata(self):
+        for quote in ('JPY', 'EUR', None):
+            with self.assertRaises(ValueError):
+                sync.convert([deal(1, 1), deal(2, 2)], 'USDJPY', 10000000, 7, quote)
+
+    def test_existing_digest_compatible(self):
+        rows = [deal(1, 1), deal(2, 2)]
+        self.assertEqual(sync.convert(rows, 'XAUUSD', 10000, 7),
+                         sync.convert(rows, 'XAUUSD', 10000, 7, 'USD'))
+
     def test_partial_short(self):
         rows = [deal(1, 2), deal(2, 1, 100)]
         self.assertIsNone(sync.convert(rows, 'EURUSD', 10000000, 7))

@@ -10,7 +10,8 @@ from sync import convert
 
 
 def collect(ws, account, start, end):
-    names = {int(s['symbolId']):s['symbolName'] for s in read(ws, account, 2114)['symbol']}
+    symbols = {int(s['symbolId']):s for s in read(ws, account, 2114)['symbol']}
+    assets = {int(a['assetId']):a['name'] for a in read(ws, account, 2112)['asset']}
     positions = sorted({int(x['positionId']) for x in closed_deals(ws, account, start, end)})
     for position in positions:
         history = read(ws, account, 2179, positionId=position)
@@ -21,7 +22,18 @@ def collect(ws, account, start, end):
         contract, = read(ws, account, 2116, symbolId=[symbol_id])['symbol']
         if int(contract['symbolId']) != symbol_id:
             raise RuntimeError('Wrong symbol returned')
-        trade = convert(deals, names[symbol_id], int(contract['lotSize']), position)
+        light = symbols[symbol_id]
+        name = light['symbolName']
+        quote = assets.get(int(light.get('quoteAssetId', 0)))
+        # Existing supported names are unambiguously USD quoted; retain
+        # compatibility if the server omits their optional quoteAssetId.
+        if quote is None and not light.get('quoteAssetId') and name in ('XAUUSD', 'EURUSD', 'GBPUSD', 'XAGUSD'):
+            quote = 'USD'
+        if quote is None:
+            raise RuntimeError('Missing quote currency metadata: ' + name)
+        if quote != 'USD':
+            raise RuntimeError('Non-USD quote currency requires conversion support: ' + name)
+        trade = convert(deals, name, int(contract['lotSize']), position, quote)
         if not trade:
             print('Still open or partially closed; deferred')
             continue

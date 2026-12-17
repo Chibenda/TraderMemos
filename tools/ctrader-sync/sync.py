@@ -77,8 +77,18 @@ def stamp(ms):
     return dt.datetime.fromtimestamp(int(ms)/1000, dt.timezone.utc).isoformat()
 
 
-def convert(deals, symbol, size, position):
-    check(symbol in ('XAUUSD', 'EURUSD', 'GBPUSD', 'XAGUSD') and size > 0, "Unsupported contract")
+LEGACY_SYMBOLS = ('XAUUSD', 'EURUSD', 'GBPUSD', 'XAGUSD')
+
+
+def convert(deals, symbol, size, position, quote_currency=None):
+    check(isinstance(symbol, str) and bool(symbol.strip()) and size > 0, "Invalid contract")
+    # Existing legacy entry point has no asset metadata. Do not expand it.
+    if quote_currency is None:
+        check(symbol in LEGACY_SYMBOLS, "Quote currency metadata required")
+    else:
+        check(quote_currency == 'USD', "Non-USD quoted contract requires conversion support: " + symbol)
+    # TraderMemos uses the forex type for lot-based cTrader imports.
+    # Preserve the existing fill format and the actual broker contract multiplier.
     fills, balance, seen = [], 0, set()
     for d in sorted(deals, key=lambda x: (int(x['executionTimestamp']), int(x['dealId']))):
         if d['dealStatus'] not in (2, 3, 'FILLED', 'PARTIALLY_FILLED'):
