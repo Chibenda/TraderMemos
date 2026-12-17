@@ -38,7 +38,9 @@ func (s *Service) GetBars(ctx context.Context, req Request) (Response, error) {
 	if s.Provider == nil {
 		return Response{}, errors.New("market data provider not configured")
 	}
-	key := CacheKey(req)
+	// Namespace cache by provider and mapping revision; old empty or mismapped
+	// market-bar records must not survive a provider/mapping change.
+	key := s.Provider.Name() + "|v2|" + CacheKey(req)
 	if bars, ok := s.mem.get(key); ok {
 		return Response{
 			Symbol:   req.Symbol,
@@ -94,6 +96,11 @@ fetch:
 	bars, err := s.Provider.FetchBars(ctx, req)
 	if err != nil {
 		return Response{}, err
+	}
+	if len(bars) == 0 {
+		// Empty historical windows may reflect temporary provider limits; retry
+		// on a later request instead of caching no data forever.
+		return EmptyResponse(req, s.Provider.Name()), nil
 	}
 	raw, err := json.Marshal(bars)
 	if err != nil {
