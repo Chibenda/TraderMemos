@@ -37,3 +37,24 @@ func TestParseInterval(t *testing.T) {
 	_, err = ParseInterval("2h")
 	require.Error(t, err)
 }
+
+func TestYahooChartSymbolFX(t *testing.T) {
+	for _, tc := range []struct {
+		symbol, kind, want string
+	}{
+		{"EURUSD", "forex", "EURUSD=X"},
+		{"eurusd", "stock", "EURUSD=X"},
+		{"GBP/USD", "forex", "GBPUSD=X"},
+		{"USD_JPY", "forex", "JPY=X"},
+		{"EURUSD=X", "forex", "EURUSD=X"},
+		{"AAPL", "stock", "AAPL"},
+		{"GC=F", "future", "GC=F"},
+		{"BTCUSD", "crypto", "BTCUSD"},
+		{"XAUUSD", "forex", "XAUUSD"},
+		{"TSLA250117C00425000", "option", "TSLA"},
+	} {
+		t.Run(tc.symbol, func(t *testing.T) {
+			require.Equal(t, tc.want, yahooChartSymbol(Request{Symbol: tc.symbol, InstrumentType: tc.kind}))
+		})
+	}
+}

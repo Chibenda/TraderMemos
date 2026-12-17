@@ -33,7 +33,7 @@ func (p *YahooProvider) chartBase() string {
 func (p *YahooProvider) Name() string { return "yahoo" }
 
 func (p *YahooProvider) FetchBars(ctx context.Context, req Request) ([]Bar, error) {
-	symbol := chartSymbol(req)
+	symbol := yahooChartSymbol(req)
 	interval, err := yahooInterval(req.Interval)
 	if err != nil {
 		return nil, err
@@ -108,6 +108,38 @@ func (p *YahooProvider) FetchBars(ctx context.Context, req Request) ([]Bar, erro
 		})
 	}
 	return bars, nil
+}
+
+// yahooChartSymbol maps recognized currency pairs to Yahoo tickers, without
+// rewriting the original journal symbol or treating spot metals as futures.
+func yahooChartSymbol(req Request) string {
+	sym := chartSymbol(req)
+	if req.InstrumentType == "option" || strings.Contains(sym, "=") {
+		return sym
+	}
+	// Advanced Chart defaults to stock, so recognize exact currency pairs
+	// even without an explicit forex instrument type.
+	pair := strings.ReplaceAll(strings.ReplaceAll(sym, "/", ""), "_", "")
+	if len(pair) != 6 || !isFXCurrency(pair[:3]) || !isFXCurrency(pair[3:]) || pair[:3] == pair[3:] {
+		return sym
+	}
+	// Yahoo uses short names for common USD-base pairs.
+	if pair[:3] == "USD" {
+		switch pair[3:] {
+		case "JPY", "CHF", "CAD", "HKD", "SGD", "CNY", "INR", "MXN", "ZAR", "NOK", "SEK", "DKK":
+			return pair[3:] + "=X"
+		}
+	}
+	return pair + "=X"
+}
+
+func isFXCurrency(s string) bool {
+	switch s {
+	case "USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "HKD", "SGD", "CNY", "INR", "MXN", "ZAR", "NOK", "SEK", "DKK", "PLN", "TRY", "CZK", "HUF":
+		return true
+	default:
+		return false
+	}
 }
 
 func chartSymbol(req Request) string {
