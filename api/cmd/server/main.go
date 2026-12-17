@@ -79,6 +79,9 @@ func main() {
 	var marketSvc *marketdata.Service
 	if cfg.MarketDataEnabled {
 		provider := marketdata.NewProvider(cfg.MarketDataProvider, cfg.MarketDataAPIKey)
+		if cfg.MarketDataProvider == "ctrader" {
+			provider = marketdata.NewCTraderProvider(os.Getenv("TM_CTRADER_MARKET_URL"), os.Getenv("TM_CTRADER_ACCOUNT_IDS"))
+		}
 		marketSvc = marketdata.NewService(q, provider)
 		logger.Info("market data enabled", "provider", provider.Name())
 	}

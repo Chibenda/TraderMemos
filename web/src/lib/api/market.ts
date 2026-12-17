@@ -25,6 +25,7 @@ export const marketApi = {
   bars: (params: {
     symbol: string;
     instrument_type: string;
+    account_id?: string;
     from: string;
     to: string;
     interval?: BarInterval;

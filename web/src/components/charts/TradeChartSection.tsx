@@ -40,6 +40,7 @@ export function TradeChartSection({ trade }: { trade: TradeDetail }) {
   const barsQ = useMarketBars({
     symbol: trade.symbol,
     instrument_type: trade.instrument_type,
+    account_id: trade.account_id,
     from: range.from,
     to: range.to,
     interval,

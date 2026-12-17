@@ -7,6 +7,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 	"github.com/tradermemos/api/internal/marketdata"
+	"github.com/tradermemos/api/internal/auth"
 )
 
 func (s *Server) marketRoutes(g *echo.Group) {
@@ -32,6 +33,10 @@ func (s *Server) handleMarketFx(c *echo.Context) error {
 }
 
 func (s *Server) handleMarketBars(c *echo.Context) error {
+	accountID := strings.TrimSpace(c.QueryParam("account_id"))
+	if accountID != "" {
+		if err := s.assertAccount(c.Request().Context(), auth.UserID(c), accountID); err != nil { return Fail(http.StatusNotFound, "not_found", "account not found", nil) }
+	}
 	symbol := strings.TrimSpace(c.QueryParam("symbol"))
 	if symbol == "" {
 		return Fail(http.StatusBadRequest, "bad_request", "symbol is required", nil)
@@ -69,7 +74,7 @@ func (s *Server) handleMarketBars(c *echo.Context) error {
 
 	if !marketdata.ChartableSymbol(symbol) {
 		req := marketdata.Request{
-			Symbol: symbol, InstrumentType: instrumentType, Interval: interval,
+			Symbol: symbol, AccountID: accountID, InstrumentType: instrumentType, Interval: interval,
 			From: from, To: to,
 		}
 		return c.JSON(http.StatusOK, marketdata.EmptyResponse(req, "skipped"))
@@ -94,6 +99,7 @@ func (s *Server) handleMarketBars(c *echo.Context) error {
 
 	req := marketdata.Request{
 		Symbol:         symbol,
+		AccountID: accountID,
 		InstrumentType: instrumentType,
 		Interval:       interval,
 		From:           from,

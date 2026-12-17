@@ -15,6 +15,7 @@ type Bar struct {
 // Request describes a bar fetch window.
 type Request struct {
 	Symbol         string
+	AccountID      string // optional journal account used for broker routing
 	InstrumentType string
 	Interval       string // 1, 5, 15, 30, 60, 240, D, W, M
 	From           time.Time

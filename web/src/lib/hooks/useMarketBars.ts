@@ -18,6 +18,7 @@ export function snapChartTime(iso: string): string {
 export function useMarketBars(params: {
   symbol: string;
   instrument_type: string;
+  account_id?: string;
   from: string | null | undefined;
   to: string | null | undefined;
   interval?: BarInterval;
@@ -32,6 +33,7 @@ export function useMarketBars(params: {
       "market-bars",
       params.symbol,
       params.instrument_type,
+      params.account_id,
       params.from,
       params.to,
       params.interval,
@@ -40,6 +42,7 @@ export function useMarketBars(params: {
       marketApi.bars({
         symbol: params.symbol,
         instrument_type: params.instrument_type,
+        account_id: params.account_id,
         from: params.from!,
         to: params.to!,
         interval: params.interval,

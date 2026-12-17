@@ -34,18 +34,23 @@ func NewService(q store.Querier, provider Provider) *Service {
 	}
 }
 
+func (s *Service) providerName(req Request) string {
+	if p,ok := s.Provider.(interface{ NameFor(Request) string }); ok { return p.NameFor(req) }
+	return s.Provider.Name()
+}
+
 func (s *Service) GetBars(ctx context.Context, req Request) (Response, error) {
 	if s.Provider == nil {
 		return Response{}, errors.New("market data provider not configured")
 	}
-	key := CacheKey(req)
+	key := s.providerName(req) + "|broker-v1|" + req.AccountID + "|" + CacheKey(req)
 	if bars, ok := s.mem.get(key); ok {
 		return Response{
 			Symbol:   req.Symbol,
 			Interval: req.Interval,
 			From:     FormatTimeRFC3339(req.From),
 			To:       FormatTimeRFC3339(req.To),
-			Provider: s.Provider.Name(),
+			Provider: s.providerName(req),
 			Cached:   true,
 			Bars:     bars,
 		}, nil
@@ -65,7 +70,7 @@ func (s *Service) fetchBars(ctx context.Context, req Request, key string) (Respo
 		return Response{
 			Symbol: req.Symbol, Interval: req.Interval,
 			From: FormatTimeRFC3339(req.From), To: FormatTimeRFC3339(req.To),
-			Provider: s.Provider.Name(), Cached: true, Bars: bars,
+			Provider: s.providerName(req), Cached: true, Bars: bars,
 		}, nil
 	}
 
@@ -95,6 +100,7 @@ fetch:
 	if err != nil {
 		return Response{}, err
 	}
+	if len(bars) == 0 { return EmptyResponse(req,s.providerName(req)),nil }
 	raw, err := json.Marshal(bars)
 	if err != nil {
 		return Response{}, err
@@ -111,7 +117,7 @@ fetch:
 		FromTs:    FormatTimeRFC3339(req.From),
 		ToTs:      FormatTimeRFC3339(req.To),
 		BarsJson:  raw,
-		Provider:  s.Provider.Name(),
+		Provider:  s.providerName(req),
 		FetchedAt: time.Now().UTC().Format(time.RFC3339),
 		ExpiresAt: expiresSQL,
 	}); err != nil {
@@ -123,7 +129,7 @@ fetch:
 	return Response{
 		Symbol: req.Symbol, Interval: req.Interval,
 		From: FormatTimeRFC3339(req.From), To: FormatTimeRFC3339(req.To),
-		Provider: s.Provider.Name(), Cached: false, Bars: bars,
+		Provider: s.providerName(req), Cached: false, Bars: bars,
 	}, nil
 }
 
