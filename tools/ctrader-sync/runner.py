@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 import time
 import urllib.request
+import urllib.error
 import uuid
 import websocket
 from discover import request
@@ -31,7 +32,7 @@ def utc_ms(text):
 def check_journal(token, mappings):
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     for m in mappings:
-        req = urllib.request.Request('http://127.0.0.1:8080/api/v1/accounts/'+m['target'],
+        req = urllib.request.Request('http://127.0.0.1:3000/api/v1/accounts/'+m['target'],
                                       headers={'Authorization':'Bearer '+token})
         with client.open(req,timeout=10) as response:
             a = json.load(response)
@@ -144,4 +145,4 @@ if __name__=='__main__':
             else:
                 raise RuntimeError('Unknown command')
     except Exception as e:
-        sys.exit(str(e) if isinstance(e,RuntimeError) else 'Sync stopped: '+type(e).__name__)
+        sys.exit('TraderMemos HTTP status '+str(e.code) if isinstance(e,urllib.error.HTTPError) else str(e) if isinstance(e,RuntimeError) else 'Sync stopped: '+type(e).__name__)

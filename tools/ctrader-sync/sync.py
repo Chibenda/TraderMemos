@@ -10,6 +10,7 @@ import secrets
 import sys
 import time
 import urllib.request
+import urllib.error
 
 ROOT = Path(os.getenv("STATE_DIRECTORY", "."))
 ENV = os.environ
@@ -115,7 +116,7 @@ def upload(trade, target):
             f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="broker.json"\r\n'
             'Content-Type: application/json\r\n\r\n' + json.dumps({'trades': [trade]}) +
             f'\r\n--{boundary}--\r\n').encode()
-    request = urllib.request.Request('http://127.0.0.1:8080/api/v1/imports/commit', data,
+    request = urllib.request.Request('http://127.0.0.1:3000/api/v1/imports/commit', data,
         {'Content-Type': 'multipart/form-data; boundary=' + boundary,
          'Authorization': 'Bearer ' + ENV['TM_TOKEN']})
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
