@@ -1,0 +1,18 @@
+[Unit]
+Description=cTrader closed position sync
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+DynamicUser=true
+StateDirectory=ctrader-sync
+StateDirectoryMode=0700
+EnvironmentFile=/etc/ctrader-sync.env
+WorkingDirectory=/opt/ctrader-sync
+ExecStart=/opt/ctrader-sync/venv/bin/python -B sync.py
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+TimeoutStartSec=10min

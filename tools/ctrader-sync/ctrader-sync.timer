@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll cTrader after boot and every two minutes
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=2min
+AccuracySec=10s
+Unit=ctrader-sync.service
+
+[Install]
+WantedBy=timers.target
