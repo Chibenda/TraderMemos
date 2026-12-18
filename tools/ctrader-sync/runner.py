@@ -17,6 +17,7 @@ from preview import select, read
 from validate import collect
 from sync import save, upload, NoRedirect
 from enrollment import enable, candidates, live_account, enroll, publish, account_id
+from cash_sync import sync_cash
 
 ROOT = Path('/state')
 CONFIG = ROOT / 'mapping.json'
@@ -125,11 +126,13 @@ def run(write):
         for m in list(mapping['mappings']):
             account=account_id(live_account(authorized,m))
             request(ws,2102,dict(ctidTraderAccountId=account,**token))
-            dep=read(ws,account,2121)['trader']['depositAssetId']
+            trader=read(ws,account,2121)['trader']
+            dep=trader['depositAssetId']
             if not any(int(a['assetId'])==int(dep) and a['name']=='USD'
                        for a in read(ws,account,2112)['asset']):
                 raise RuntimeError('USD broker account required')
             apply_one(ws,account,m,end,write)
+            sync_cash(ws,account,m,trader,end,write,mapping['token'])
         for a in candidates(mapping,authorized):
             account=account_id(a)
             request(ws,2102,dict(ctidTraderAccountId=account,**token))
@@ -139,6 +142,7 @@ def run(write):
             m=enroll(mapping,a,trader,currency,now,write,CONFIG)
             if m:
                 apply_one(ws,account,m,end,write)
+                sync_cash(ws,account,m,trader,end,write,mapping['token'])
         print('Sync complete' if write else 'Preview complete; no journal writes',flush=True)
     finally:
         ws.close()
