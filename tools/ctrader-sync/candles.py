@@ -9,6 +9,7 @@ from pathlib import Path
 import websocket
 from discover import request
 from preview import select, read
+from enrollment import live_account, account_id
 
 ROOT = Path('/state')
 PERIODS = {'1':(1,1),'2':(2,2),'3':(3,3),'4':(4,4),'5':(5,5),'10':(6,10),
@@ -74,18 +75,16 @@ def bars(ws,account,symbol,interval,start,end,catalogue):
     return entry['symbolName'],[result[k] for k in sorted(result)]
 
 
-def authenticate(ws,suffix):
+def authenticate(ws,suffix,source=None):
     cfg=json.loads((ROOT/'initial.json').read_text())
     mappings=json.loads((ROOT/'mapping.json').read_text())['mappings']
-    mapping,=[m for m in mappings if m['suffix']==suffix]
+    mapping,=[m for m in mappings if m['suffix']==suffix and (source is None or int(m['source'])==int(source))]
     request(ws,2100,{'clientId':cfg['clientId'],'clientSecret':cfg['clientSecret']})
     token={'accessToken':cfg['accessToken']}
     info=request(ws,2149,token)
     if info.get('permissionScope') not in (0,'SCOPE_VIEW'):
         raise ValueError('View-only authorization required')
-    _,account=select(info['ctidTraderAccount'],[suffix])[0]
-    if account!=mapping['source']:
-        raise ValueError('Account mapping mismatch')
+    account=account_id(live_account(info['ctidTraderAccount'],mapping))
     request(ws,2102,dict(ctidTraderAccountId=account,**token))
     return account
 

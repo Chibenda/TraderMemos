@@ -16,6 +16,7 @@ from discover import request
 from preview import select, read
 from validate import collect
 from sync import save, upload, NoRedirect
+from enrollment import enable, candidates, live_account, enroll, publish, account_id
 
 ROOT = Path('/state')
 CONFIG = ROOT / 'mapping.json'
@@ -116,18 +117,28 @@ def run(write):
         info=request(ws,2149,token)
         if info.get('permissionScope') not in (0,'SCOPE_VIEW'):
             raise RuntimeError('View-only authorization required')
-        sources=dict(select(info['ctidTraderAccount'],[m['suffix'] for m in mapping['mappings']]))
-        end=int(time.time()*1000)-60000
-        for m in mapping['mappings']:
-            account=sources[m['suffix']]
-            if account!=m['source']:
-                raise RuntimeError('Broker account changed')
+        authorized=info['ctidTraderAccount']
+        now=int(time.time()*1000)
+        end=now-60000
+        if write and mapping.get('discovery'):
+            publish(ROOT, mapping)
+        for m in list(mapping['mappings']):
+            account=account_id(live_account(authorized,m))
             request(ws,2102,dict(ctidTraderAccountId=account,**token))
             dep=read(ws,account,2121)['trader']['depositAssetId']
             if not any(int(a['assetId'])==int(dep) and a['name']=='USD'
                        for a in read(ws,account,2112)['asset']):
                 raise RuntimeError('USD broker account required')
             apply_one(ws,account,m,end,write)
+        for a in candidates(mapping,authorized):
+            account=account_id(a)
+            request(ws,2102,dict(ctidTraderAccountId=account,**token))
+            trader=read(ws,account,2121)['trader']
+            assets=read(ws,account,2112)['asset']
+            currency=next((x['name'] for x in assets if int(x['assetId'])==int(trader['depositAssetId'])),None)
+            m=enroll(mapping,a,trader,currency,now,write,CONFIG)
+            if m:
+                apply_one(ws,account,m,end,write)
         print('Sync complete' if write else 'Preview complete; no journal writes',flush=True)
     finally:
         ws.close()
@@ -140,6 +151,14 @@ if __name__=='__main__':
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             if sys.argv[1]=='setup':
                 setup(sys.argv[2:])
+            elif sys.argv[1]=='enable-discovery':
+                cfg=json.loads(CREDENTIALS.read_text())
+                mapping=json.loads(CONFIG.read_text())
+                check_journal(mapping['token'],mapping['mappings'])
+                enable(mapping,cfg['accounts'],int(time.time()*1000))
+                save(CONFIG,mapping)
+                publish(ROOT,mapping)
+                print('Automatic discovery enabled; existing unmapped accounts excluded. No journal writes.')
             elif sys.argv[1] in ('preview','run'):
                 run(sys.argv[1]=='run')
             else:

@@ -56,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
         ws=None
         try:
             ws=websocket.create_connection('wss://live.ctraderapi.com:5036',timeout=10)
-            account=authenticate(ws,match[0]['suffix'])
+            account=authenticate(ws,match[0]['suffix'],match[0]['source'])
             catalogue=read(ws,account,2114)['symbol']
             try:
                 actual,series=bars(ws,account,sym,interval,start,end,catalogue)
