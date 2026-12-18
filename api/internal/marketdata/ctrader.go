@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -17,12 +18,13 @@ import (
 type CTraderProvider struct {
 	base string
 	accounts map[string]bool
+	dynamicFile string
 	client *http.Client
 	yahoo Provider
 }
 
 func NewCTraderProvider(base, accounts string) *CTraderProvider {
-	p := &CTraderProvider{base: strings.TrimRight(base, "/"), accounts: map[string]bool{}, yahoo: NewYahooProvider(),
+	p := &CTraderProvider{base: strings.TrimRight(base, "/"), accounts: map[string]bool{}, dynamicFile: os.Getenv("TM_CTRADER_DYNAMIC_ACCOUNTS_FILE"), yahoo: NewYahooProvider(),
 		client: &http.Client{Timeout: 35*time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	for _, id := range strings.Split(accounts, ",") {
 		if id = strings.TrimSpace(id); id != "" { p.accounts[id] = true }
@@ -33,7 +35,21 @@ func NewCTraderProvider(base, accounts string) *CTraderProvider {
 func (p *CTraderProvider) Name() string { return "ctrader" }
 
 func (p *CTraderProvider) NameFor(req Request) string {
-	if req.AccountID != "" && !p.accounts[req.AccountID] { return p.yahoo.Name() }
+	if req.AccountID != "" && !p.accounts[req.AccountID] {
+        // The worker atomically publishes a UUID-only allowlist; missing or
+        // malformed files never grant routing to an unmapped account.
+        if p.dynamicFile != "" {
+            if raw, err := os.ReadFile(p.dynamicFile); err == nil && len(raw) <= 65536 {
+                var ids []string
+                if json.Unmarshal(raw, &ids) == nil {
+                    for _, id := range ids {
+                        if id == req.AccountID { return p.Name() }
+                    }
+                }
+            }
+        }
+        return p.yahoo.Name()
+    }
 	return p.Name()
 }
 
