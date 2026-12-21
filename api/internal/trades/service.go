@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -36,12 +39,14 @@ func (s *Service) Regroup(ctx context.Context, userID, accountID string) error {
 	groups := map[string][]Execution{}
 	for _, r := range rows {
 		lot := lotKeyFromDetails(r.Details)
+		gross, rate, err := brokerCloseFromDetails(r.Details, acc.BaseCurrency)
+		if err != nil { return err }
 		key := partitionKey(r.Symbol, r.InstrumentType, r.Details)
 		groups[key] = append(groups[key], Execution{
 			ID: r.ID, Symbol: r.Symbol, InstrumentType: r.InstrumentType, Side: r.Side,
 			Quantity: r.Quantity, Price: r.Price, Fees: r.Fees, Commission: r.Commission,
 			ExecutedAt: r.ExecutedAt, Multiplier: r.Multiplier, LotKey: lot,
-			Seq: seqFromDetails(r.Details),
+			Seq: seqFromDetails(r.Details), BrokerGrossPnl: gross, BrokerFXRate: rate,
 		})
 	}
 
@@ -52,6 +57,7 @@ func (s *Service) Regroup(ctx context.Context, userID, accountID string) error {
 	upserts := []store.UpsertTradeParams{}
 	links := []store.LinkTradeExecutionParams{}
 	for _, g := range groups {
+		if err := validateBrokerGroup(g); err != nil { return err }
 		for _, tr := range Group(g) {
 			id := tr.ExecutionIDs[0] // opening fill = stable id
 			upserts = append(upserts, toUpsertParams(id, userID, accountID, acc.BaseCurrency, tr))
@@ -276,4 +282,49 @@ func ni(p *int64) sql.NullInt64 {
 		return sql.NullInt64{}
 	}
 	return sql.NullInt64{Int64: *p, Valid: true}
+}
+
+func brokerCloseFromDetails(details sql.NullString, currency string) (*float64, float64, error) {
+	if !details.Valid || details.String == "" { return nil, 0, nil }
+	var m map[string]any
+	if err := json.Unmarshal([]byte(details.String), &m); err != nil { return nil, 0, nil }
+	g, gok := m["broker_gross_pnl"]
+	r, rok := m["broker_fx_rate"]
+	c, cok := m["broker_pnl_currency"]
+	if !gok && !rok && !cok { return nil, 0, nil }
+	gs, gstr := g.(string)
+	rs, rstr := r.(string)
+	cs, cstr := c.(string)
+	gross, ge := strconv.ParseFloat(gs, 64)
+	rate, re := strconv.ParseFloat(rs, 64)
+	if !gstr || !rstr || !cstr || ge != nil || re != nil || math.IsNaN(gross) ||
+		math.IsInf(gross, 0) || math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 || cs != currency {
+		return nil, 0, fmt.Errorf("invalid broker close P&L metadata or currency")
+	}
+	return &gross, rate, nil
+}
+
+// A broker-reported lot must have a complete set of closing-fill values.
+// Reject missing/reversal legs rather than calculating unconverted P&L.
+func validateBrokerGroup(fills []Execution) error {
+	has := false
+	for _, f := range fills { if f.BrokerGrossPnl != nil { has = true } }
+	if !has { return nil }
+	sort.SliceStable(fills, func(i,j int) bool {
+		if fills[i].ExecutedAt.Equal(fills[j].ExecutedAt) { return fills[i].Seq < fills[j].Seq }
+		return fills[i].ExecutedAt.Before(fills[j].ExecutedAt)
+	})
+	pos := 0.0
+	for i, f := range fills {
+		q := f.Quantity
+		if f.Side == "sell" { q = -q }
+		closing := abs(pos) > 1e-9 && ((pos > 0) != (q > 0))
+		if closing != (f.BrokerGrossPnl != nil) || (closing && abs(q) > abs(pos)+1e-9) ||
+			f.LotKey == "" || f.InstrumentType != "forex" || (i > 0 && abs(pos) < 1e-9) {
+			return fmt.Errorf("incomplete broker close P&L lot")
+		}
+		pos += q
+	}
+	if abs(pos) > 1e-9 { return fmt.Errorf("broker close P&L lot not flat") }
+	return nil
 }

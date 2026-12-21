@@ -347,6 +347,7 @@ func buildJSONExecutionsImport(execs []jsonExecution) (JSONImport, error) {
 			res.Errors = append(res.Errors, RowError{Row: i + 1, Message: err.Error()})
 			continue
 		}
+		if pe.BrokerGrossPnl != nil { return JSONImport{}, fmt.Errorf("broker close P&L requires complete journal trade fills") }
 		res.Executions = append(res.Executions, pe)
 		rows = append(rows, map[string]string{
 			"symbol": e.Symbol, "side": e.Side,
@@ -514,6 +515,15 @@ func jsonExecutionToParsed(e jsonExecution) (ParsedExecution, error) {
 		ExecutedAt: e.ExecutedAt.UTC(), Multiplier: mult,
 	}
 	if e.Details != nil {
+		if _, g := e.Details["broker_gross_pnl"]; g || e.Details["broker_fx_rate"] != "" || e.Details["broker_pnl_currency"] != "" {
+			gross, ge := strconv.ParseFloat(e.Details["broker_gross_pnl"], 64)
+			rate, re := strconv.ParseFloat(e.Details["broker_fx_rate"], 64)
+			currency := e.Details["broker_pnl_currency"]
+			if ge != nil || re != nil || math.IsNaN(gross) || math.IsInf(gross, 0) || math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 || currency == "" || instrument != "forex" {
+				return ParsedExecution{}, fmt.Errorf("invalid broker close P&L metadata")
+			}
+			pe.BrokerGrossPnl, pe.BrokerFXRate, pe.BrokerPnlCurrency = &gross, rate, currency
+		}
 		if right := ParseOptionRight(e.Details["option_right"]); right != "" {
 			pe.OptionRight = right
 		}

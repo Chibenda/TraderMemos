@@ -34,6 +34,14 @@ func Commit(ctx context.Context, q store.Querier, userID, accountID string, batc
 		res.Trades = CountJournalTrades(parsed.Executions)
 	}
 
+	for _, pe := range parsed.Executions {
+		if pe.BrokerGrossPnl != nil {
+			acc, err := q.GetAccount(ctx, store.GetAccountParams{ID: accountID, UserID: userID})
+			if err != nil { return res, err }
+			if pe.BrokerPnlCurrency != acc.BaseCurrency || pe.LotKey == "" { return res, fmt.Errorf("broker close P&L currency or lot mismatch") }
+		}
+	}
+
 	type pending struct {
 		tradeID string
 		ann     *TradeAnnotation
@@ -62,6 +70,20 @@ func Commit(ctx context.Context, q store.Querier, userID, accountID string, batc
 		return res, fmt.Errorf("dedup check for %d executions: %w", len(hashes), err)
 	}
 
+	// A partially deduplicated broker-reported lot must not create an orphan fill.
+	brokerLots := map[string]bool{}
+	for _, pe := range parsed.Executions { if pe.BrokerGrossPnl != nil { brokerLots[pe.LotKey] = true } }
+	lotTotal, lotExisting := map[string]int{}, map[string]int{}
+	for i, pe := range parsed.Executions {
+		if brokerLots[pe.LotKey] {
+			lotTotal[pe.LotKey]++
+			if _, ok := seen[hashes[i]]; ok { lotExisting[pe.LotKey]++ }
+		}
+	}
+	for lot, n := range lotExisting {
+		if n != lotTotal[lot] { return res, fmt.Errorf("partially duplicated broker close P&L lot") }
+	}
+
 	multipliers := map[string]float64{}
 	inserts := make([]store.InsertExecutionParams, 0, len(parsed.Executions))
 	for i, pe := range parsed.Executions {
@@ -87,6 +109,11 @@ func Commit(ctx context.Context, q store.Querier, userID, accountID string, batc
 		payload := map[string]string{"seq": strconv.Itoa(i + 1)}
 		if pe.LotKey != "" {
 			payload["lot"] = pe.LotKey
+		}
+		if pe.BrokerGrossPnl != nil {
+			payload["broker_gross_pnl"] = strconv.FormatFloat(*pe.BrokerGrossPnl, 'g', -1, 64)
+			payload["broker_fx_rate"] = strconv.FormatFloat(pe.BrokerFXRate, 'g', -1, 64)
+			payload["broker_pnl_currency"] = pe.BrokerPnlCurrency
 		}
 		if pe.OptionRight != "" {
 			payload["option_right"] = pe.OptionRight

@@ -17,6 +17,9 @@ type ParsedExecution struct {
 	Commission     float64
 	ExecutedAt     time.Time
 	Multiplier     float64 // 1 stock, 100 option; 0 means "default to 1"
+	BrokerGrossPnl *float64
+	BrokerFXRate float64
+	BrokerPnlCurrency string
 	// LotKey isolates overlapping same-symbol round-trips (journal imports).
 	// Stored in executions.details as {"lot":"..."}.
 	LotKey string

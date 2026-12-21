@@ -20,6 +20,8 @@ type Execution struct {
 	Multiplier     float64 // 1 stock, 100 option, tick-derived for futures
 	LotKey         string  // optional; isolates overlapping same-symbol round-trips
 	Seq            int     // file/insert order; 0 when unknown
+	BrokerGrossPnl *float64 // actual realized gross in account currency on closing fills
+	BrokerFXRate   float64  // quote-to-account conversion rate for the closing fill
 }
 
 type Trade struct {
@@ -125,6 +127,9 @@ type openState struct {
 	openedAt           time.Time
 	execIDs            []string
 	lastMult           float64 // multiplier of the most recent fill; used for P&L
+	reportedGross      float64
+	reportedQty        float64
+	reportedRateQty    float64
 }
 
 // newOpen starts a new trade from a fill, booking feeShare (0-1) of its fees —
@@ -164,6 +169,11 @@ func (s *openState) scaleIn(f Execution, signed float64) {
 func (s *openState) reduce(f Execution, closeQty, mult, feeShare float64) {
 	s.exitNotional += f.Price * closeQty
 	s.exitQty += closeQty
+	if f.BrokerGrossPnl != nil {
+		s.reportedGross += *f.BrokerGrossPnl * feeShare
+		s.reportedQty += closeQty
+		s.reportedRateQty += f.BrokerFXRate * closeQty
+	}
 	s.feesTotal += (f.Fees + f.Commission) * feeShare
 	s.execIDs = append(s.execIDs, f.ID)
 	if s.position > 0 {
@@ -186,17 +196,23 @@ func (s *openState) finalize(closedAt time.Time) Trade {
 		dirSign = -1.0
 	}
 	gross := money.Round2((avgExit - avgEntry) * s.exitQty * dirSign * mult)
+	base := avgEntry * s.exitQty * mult
+	if s.reportedQty > 0 && abs(s.reportedQty-s.exitQty) < 1e-9 {
+		gross = money.Round2(s.reportedGross)
+		// Convert the entry notional at the volume-weighted closing rates.
+		base *= s.reportedRateQty / s.reportedQty
+	}
 	net := money.Round2(gross - s.feesTotal)
 	ret := 0.0
-	if base := avgEntry * s.exitQty * mult; base != 0 {
+	if base != 0 {
 		ret = money.Round2(net / base * 100)
 	}
 	secs := int64(closedAt.Sub(s.openedAt).Seconds())
 	return Trade{
 		Symbol: s.symbol, InstrumentType: s.instrument, Direction: s.direction,
 		Status: "closed", OpenedAt: s.openedAt, ClosedAt: &closedAt,
-		QtyOpened: s.qtyOpened, QtyRemaining: 0, AvgEntryPrice: money.Round2(avgEntry),
-		AvgExitPrice: f64(money.Round2(avgExit)), GrossPnl: f64(gross),
+		QtyOpened: s.qtyOpened, QtyRemaining: 0, AvgEntryPrice: displayPrice(avgEntry, s.instrument),
+		AvgExitPrice: f64(displayPrice(avgExit, s.instrument)), GrossPnl: f64(gross),
 		FeesTotal: money.Round2(s.feesTotal), NetPnl: f64(net), ReturnPct: f64(ret),
 		TimeInTradeSecs: &secs, ExecutionIDs: s.execIDs,
 	}
@@ -208,9 +224,15 @@ func (s *openState) finalizeOpen() Trade {
 		Symbol: s.symbol, InstrumentType: s.instrument, Direction: s.direction,
 		Status: "open", OpenedAt: s.openedAt, QtyOpened: s.qtyOpened,
 		QtyRemaining: money.Round2(abs(s.position)),
-		AvgEntryPrice: money.Round2(avgEntry), FeesTotal: money.Round2(s.feesTotal),
+		AvgEntryPrice: displayPrice(avgEntry, s.instrument), FeesTotal: money.Round2(s.feesTotal),
 		ExecutionIDs: s.execIDs,
 	}
+}
+
+// Forex prices need more than two decimals; retain actual fill precision.
+func displayPrice(price float64, instrument string) float64 {
+	if instrument == "forex" { return price }
+	return money.Round2(price)
 }
 
 func f64(v float64) *float64 { return &v }
