@@ -31,8 +31,6 @@ def collect(ws, account, start, end):
             quote = 'USD'
         if quote is None:
             raise RuntimeError('Missing quote currency metadata: ' + name)
-        if quote != 'USD':
-            raise RuntimeError('Non-USD quote currency requires conversion support: ' + name)
         trade = convert(deals, name, int(contract['lotSize']), position, quote)
         if not trade:
             print('Still open or partially closed; deferred')
@@ -50,8 +48,17 @@ def collect(ws, account, start, end):
         calc = sum((1 if f['side']=='sell' else -1)*f['quantity']*f['price']*f['multiplier']
                    for f in trade['fills'])
         costs = sum(f['commission']+f['fees'] for f in trade['fills'])
-        expected = gross-broker_commission+broker_swap
+        conversion_fee=0
+        if quote != 'USD':
+            # convert() independently verified each close against its historical FX rate.
+            calc=sum(float(f['details']['broker_gross_pnl']) for f in trade['fills'] if 'details' in f)
+            conversion_fee=sum(abs(int(d['closePositionDetail'].get('pnlConversionFee',0))) /
+                               10**int(d['closePositionDetail']['moneyDigits']) for d in closing)
+        expected = gross-broker_commission+broker_swap-conversion_fee
         matched = abs(calc-gross)<.015 and abs(calc-costs-expected)<.015
+        if quote != 'USD':
+            trade['gross_pnl']=round(gross,2)
+            trade['net_pnl']=round(expected,2)
         yield position, trade, last, gross, broker_commission, broker_swap, calc-costs, matched
 
 

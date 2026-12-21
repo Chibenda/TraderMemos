@@ -80,7 +80,7 @@ def harvest(ws, account, m, token, end):
     while left < end:
         right = min(end, left + 60 * DAY)
         for pos, trade, last, gross, commission, swap, net, match in collect(ws, account, left, right):
-            expected = cents(Decimal(str(gross)) - Decimal(str(commission)) + Decimal(str(swap)))
+            expected = cents(trade['net_pnl']) if 'net_pnl' in trade else cents(Decimal(str(gross)) - Decimal(str(commission)) + Decimal(str(swap)))
             exact = match and cents(net) == expected
             entry = dict(position=str(pos), last=last, trade=trade, broker_net=str(expected),
                          journal_net=str(cents(net)), match=exact)

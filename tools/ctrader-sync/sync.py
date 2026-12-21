@@ -86,7 +86,8 @@ def convert(deals, symbol, size, position, quote_currency=None):
     if quote_currency is None:
         check(symbol in LEGACY_SYMBOLS, "Quote currency metadata required")
     else:
-        check(quote_currency == 'USD', "Non-USD quoted contract requires conversion support: " + symbol)
+        check(isinstance(quote_currency,str) and bool(quote_currency.strip()), "Invalid quote currency")
+    cross=quote_currency not in (None,'USD')
     # TraderMemos uses the forex type for lot-based cTrader imports.
     # Preserve the existing fill format and the actual broker contract multiplier.
     fills, balance, seen = [], 0, set()
@@ -102,7 +103,8 @@ def convert(deals, symbol, size, position, quote_currency=None):
         if close is not None:
             check(balance != 0 and buy != (balance > 0) and v <= abs(balance)
                   and int(close.get('closedVolume', v)) == v, "Incomplete position or reversal")
-            check(not int(close.get('pnlConversionFee', 0)), "Conversion fee needs review")
+            if not cross:
+                check(not int(close.get('pnlConversionFee', 0)), "Conversion fee needs review")
         else:
             check(not balance or buy == (balance > 0), "Unexpected position direction")
         balance += v if buy else -v
@@ -111,11 +113,26 @@ def convert(deals, symbol, size, position, quote_currency=None):
         seen.add(key)
         fee = int(d.get('commission', 0))
         swap = int((close or {}).get('swap', 0))
-        fills.append(dict(symbol=symbol, instrument_type='forex', quantity=v/size,
-                          multiplier=size/100, side='buy' if buy else 'sell', price=price,
-                          executed_at=stamp(d['executionTimestamp']),
-                          commission=abs(fee)/10**int(d['moneyDigits']) if fee else 0,
-                          fees=-swap/10**int(close['moneyDigits']) if swap else 0))
+        fill=dict(symbol=symbol, instrument_type='forex', quantity=v/size,
+                  multiplier=size/100, side='buy' if buy else 'sell', price=price,
+                  executed_at=stamp(d['executionTimestamp']),
+                  commission=abs(fee)/10**int(d['moneyDigits']) if fee else 0,
+                  fees=-swap/10**int(close['moneyDigits']) if swap else 0)
+        if cross and close is not None:
+            check(all(k in close for k in ('entryPrice','grossProfit','quoteToDepositConversionRate','moneyDigits')),
+                  "Missing broker conversion metadata: "+symbol)
+            entry=float(close['entryPrice'])
+            rate=float(close['quoteToDepositConversionRate'])
+            digits=int(close['moneyDigits'])
+            check(math.isfinite(entry) and entry>0 and math.isfinite(rate) and rate>0 and 0<=digits<=12,
+                  "Invalid broker conversion metadata: "+symbol)
+            gross=int(close['grossProfit'])/10**digits
+            converted=(entry-price if buy else price-entry)*(v/100)*rate
+            check(abs(converted-gross)<.015, "Broker converted gross P&L differs: "+symbol)
+            conversion_fee=abs(int(close.get('pnlConversionFee',0)))/10**digits
+            fill['fees']+=conversion_fee
+            fill['details']=dict(broker_gross_pnl=str(gross),broker_fx_rate=str(rate),broker_pnl_currency='USD')
+        fills.append(fill)
     check(fills, "No filled deals")
     return None if balance else dict(symbol=symbol, instrument_type='forex', fills=fills)
 
@@ -134,6 +151,27 @@ def upload(trade, target):
         result = json.load(response)
     check(not result.get('errors') and result['inserted'] == len(trade['fills'])
           and result['skipped'] == 0, "Import mismatch. Inspect journal before retrying")
+    if any('broker_gross_pnl' in f.get('details',{}) for f in trade['fills']):
+        # Confirm the live API really applied the converted amounts (old builds
+        # silently ignore broker metadata). Leave the runner pending on failure.
+        req=urllib.request.Request('http://127.0.0.1:3000/api/v1/trades?account_id='+target,
+                                   headers={'Authorization':'Bearer '+ENV['TM_TOKEN']})
+        with client.open(req,timeout=30) as response:
+            rows=json.load(response)
+        fills=trade['fills']
+        def millis(value):
+            return round(dt.datetime.fromisoformat(value.replace('Z','+00:00')).timestamp()*1000)
+        opened=millis(fills[0]['executed_at'])
+        closed=millis(fills[-1]['executed_at'])
+        qty=sum(f['quantity'] for f in fills if f['side']==fills[0]['side'])
+        matches=[t for t in rows if t['account_id']==target and t['symbol']==trade['symbol']
+                 and t['status']=='closed' and t['direction']==('long' if fills[0]['side']=='buy' else 'short')
+                 and millis(t['opened_at'])==opened and millis(t['closed_at'])==closed
+                 and abs(t['qty_opened']-qty)<1e-8]
+        check(len(matches)==1 and matches[0]['pnl_currency']=='USD'
+              and abs(matches[0]['gross_pnl']-trade['gross_pnl'])<.005
+              and abs(matches[0]['net_pnl']-trade['net_pnl'])<.005,
+              "Converted journal P&L mismatch; inspect before retrying")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
